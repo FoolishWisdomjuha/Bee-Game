@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Bee Bloom - Playable</title>
+  <style>
+    html,body { margin:0; padding:0; background:#eef7ff; height:100%; overflow:hidden; overscroll-behavior:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+    #c { display:block; width:100vw; height:100vh; touch-action:none; }
+    body { cursor: url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADwAAAA8CAYAAAA6/NlyAAAACXBIWXMAAAsTAAALEwEAmpwYAAACZklEQVR4nO2avU7DUBCG37FQ6U4QmMAdJdBdQK0H6D3Q3UHoMNB7gUfwMlTdtXMoJzYpj9A2ZHD3NGXv09L4SE/fu+3i5ff/5yP4fExMTExMTExMTExMTExMTOzL4Cr1nF5nTq6XB3hOkbtL7kAZdyx6YcOygjFehF8AO67DJ2qvPvCcGulG1XEZFl2ZyOgvjbgq1ZKh29ncd+y4iW3cROQEuNlJ1MsLBMiWYzv5JGMRWaVXJYkhmmfKkMUG15MkYhvFxAqOU8UAMWZ3KopZwO/Exnr1gJfpmv1+a6nCJKc2XW8BtXMRWbwAfvVaznOkYRCkWOGw6FCPaD3ScD9A7jNaC16bBDH4hfxs1nUY3vhfq3ZPCaRAmwncx0MqqR5Bnt9N9OLljMyukGQuKfjwvhZqakU8cE/V8XLIfZmvVRTUPghpM2UtnBeC3BS1vQjChTRN1X+IRjBXLhF48TkZhUJ8H0sdzEakKZSmNaM8XxFEX4ZfIqUyH57DCOF0Z+spUbp+1XZR6esWWiF+6KXjvFZQ3V4bPlJodOwiuHRvXbYz5fV+7TWPa6IdERERERERERERERERER8e/wCaMLQ1nz7xM0AAAAASUVORK5CYII=') 16 16, auto; }
+    .ui { position:fixed; top:10px; left:10px; right:10px; display:flex; justify-content:space-between; pointer-events:none; }
+    .chip { background:rgba(0,0,0,.08); color:#274060; font:700 14px system-ui, -apple-system, Segoe UI, Roboto, Arial; padding:6px 10px; border-radius:12px; border:1px solid rgba(0,0,0,.06); }
+    .overlay { position:fixed; inset:0; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,.35); }
+    .card { background:#fff; color:#1e2a3a; border-radius:16px; padding:18px; width:min(92vw,360px); box-shadow:0 10px 30px rgba(0,0,0,.25); text-align:center; }
+    .card h1 { margin:0 0 6px 0; font:800 24px system-ui; }
+    .card p { margin:0 0 14px 0; font:600 14px system-ui; color:#5a6d7f; }
+    .btn { display:inline-block; padding:12px 16px; border-radius:12px; background:#ffd34d; color:#1e2a3a; font:800 16px system-ui; box-shadow:0 6px 16px rgba(0,0,0,.2); cursor:pointer; user-select:none; pointer-events:auto; }
+    .hint { position:fixed; bottom:10px; left:50%; transform:translateX(-50%); color:#4a5e72; font:600 12px system-ui; background:rgba(255,255,255,.6); padding:6px 10px; border-radius:12px; border:1px solid rgba(0,0,0,.06); }
+    .pause { pointer-events:auto; cursor:pointer; }
+  </style>
+  <meta name="description" content="Guide a cute bee from flower to flower. Grow a pollen tail, avoid crashing!" />
+</head>
+<body>
+  <canvas id="c" width="420" height="720" aria-label="Bee game canvas"></canvas>
+  <div class="ui">
+    <div class="chip" id="score">0</div>
+    <div class="chip" id="speed">🐝</div>
+    <div class="chip pause" id="pause">⏸️ Pause</div>
+  </div>
+  <div class="hint">Swipe anywhere with one finger to turn</div>
+  <div class="overlay" id="over">
+    <div class="card">
+      <h1>Buzzed Out!</h1>
+      <p id="final">You gathered 0 pollen.</p>
+      <div class="btn" id="again">Play Again</div>
+    </div>
+  </div>
+
+  <script>
+    // Canvas setup and fit to viewport while keeping internal resolution
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    let LAYOUT_W = canvas.width, LAYOUT_H = canvas.height;
+    function fit() {
+      const ratio = canvas.height / canvas.width; // target aspect from initial dims
+      const w = window.innerWidth, h = window.innerHeight;
+      const cssW = Math.min(w, h / ratio);
+      const cssH = cssW * ratio;
+      const dpr = 1; // simplify for compatibility
+      canvas.style.width = cssW + 'px';
+      canvas.style.height = cssH + 'px';
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+      ctx.setTransform(1,0,0,1,0,0);
+      LAYOUT_W = canvas.width;
+      LAYOUT_H = canvas.height;
+      // recompute grid metrics when grid constants are available (avoid TDZ)
+      if (typeof window !== 'undefined' && window.COLS != null && window.ROWS != null) {
+        CELL = Math.max(6, Math.floor(Math.min(LAYOUT_W / COLS, LAYOUT_H / ROWS)));
+        OFFSET_X = Math.floor((LAYOUT_W - COLS * CELL) / 2);
+        OFFSET_Y = Math.floor((LAYOUT_H - ROWS * CELL) / 2);
+      }
+    }
+    // Defer fitting until after COLS/ROWS are defined to avoid TDZ
+
+    // Grid configuration (snake-like movement)
+    window.COLS = 9;
+    window.ROWS = 16;
+    let CELL = Math.max(6, Math.floor(Math.min(LAYOUT_W / COLS, LAYOUT_H / ROWS)));
+    let OFFSET_X = Math.floor((LAYOUT_W - COLS * CELL) / 2);
+    let OFFSET_Y = Math.floor((LAYOUT_H - ROWS * CELL) / 2);
+    // ensure grid metrics are correct post-declaration
+    addEventListener('resize', fit, {passive:true});
+    fit();
+
+    // Optional: embed your bee image as a data URL here (PNG/WebP/SVG)
+    // Example: const BEE_DATA_URL = "data:image/png;base64,....";
+    const BEE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+      <defs>
+        <linearGradient id="b" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#fff3a6"/>
+          <stop offset="1" stop-color="#ffc94d"/>
+        </linearGradient>
+      </defs>
+      <g stroke="none" fill="none">
+        <g transform="rotate(-8 64 64)">
+          <ellipse cx="38" cy="40" rx="18" ry="14" fill="#dff6ff" stroke="#202a34" stroke-width="6" opacity="0.9"/>
+          <ellipse cx="80" cy="32" rx="16" ry="12" fill="#dff6ff" stroke="#202a34" stroke-width="6" opacity="0.9"/>
+          <ellipse cx="60" cy="72" rx="44" ry="36" fill="url(#b)" stroke="#202a34" stroke-width="6"/>
+          <rect x="22" y="58" width="76" height="12" rx="6" fill="#202a34"/>
+          <rect x="22" y="78" width="76" height="12" rx="6" fill="#202a34"/>
+          <circle cx="46" cy="66" r="6" fill="#202a34"/>
+          <circle cx="66" cy="66" r="6" fill="#202a34"/>
+          <path d="M44 82 q16 10 32 0" stroke="#202a34" stroke-width="6" fill="none" stroke-linecap="round"/>
+          <path d="M48 42 q-10 -18 -18 -22" stroke="#202a34" stroke-width="6" fill="none" stroke-linecap="round"/>
+          <circle cx="28" cy="18" r="5" fill="#202a34"/>
+          <path d="M68 38 q6 -18 16 -24" stroke="#202a34" stroke-width="6" fill="none" stroke-linecap="round"/>
+          <circle cx="86" cy="12" r="5" fill="#202a34"/>
+        </g>
+      </g>
+    </svg>`;
+    const BEE_DATA_URL = 'data:image/svg+xml;utf8,' + encodeURIComponent(BEE_SVG);
+    const beeImg = new Image();
+    let beeImgReady = false;
+    if (BEE_DATA_URL) {
+      beeImg.onload = ()=>{ beeImgReady = true; };
+      beeImg.src = BEE_DATA_URL;
+    }
+
+    // Game state
+    let bee = null; // head position {x,y}
+    let dir = {x:1, y:0};
+    let nextDir = {x:1, y:0};
+    let tail = []; // array of cells [ {x,y} ]
+    let flower = null; // {x,y,color}
+    let alive = true;
+    let paused = false;
+    let score = 0;
+    let stepMs = 240; // slower start speed
+    let acc = 0; // accumulator for time
+    const scoreEl = document.getElementById('score');
+    const speedEl = document.getElementById('speed');
+    const overEl = document.getElementById('over');
+    const finalEl = document.getElementById('final');
+    const againEl = document.getElementById('again');
+    const pauseEl = document.getElementById('pause');
+
+    function randInt(n) { return (Math.random() * n) | 0; }
+    function cellEq(a,b){ return a.x===b.x && a.y===b.y; }
+    function inBounds(p){ return p.x>=0 && p.x<COLS && p.y>=0 && p.y<ROWS; }
+    function tailContains(p){ return tail.some(s => s.x===p.x && s.y===p.y); }
+
+    function reset() {
+      bee = { x: (COLS/2)|0, y: (ROWS/2)|0 };
+      dir = {x:1, y:0};
+      nextDir = {x:1, y:0};
+      tail = [];
+      score = 0;
+      stepMs = 240;
+      alive = true;
+      spawnFlower();
+      scoreEl.textContent = '0';
+      speedEl.textContent = '🐝';
+      overEl.style.display = 'none';
+    }
+
+    function spawnFlower() {
+      let p;
+      do {
+        p = { x: randInt(COLS), y: randInt(ROWS) };
+      } while (cellEq(p, bee) || tailContains(p));
+      const options = ['🌸','🌼','🌺','🌻','🌷'];
+      flower = { ...p, emoji: options[randInt(options.length)] };
+    }
+
+    // Input: keyboard
+    addEventListener('keydown', (e) => {
+      const k = e.key;
+      if (k === 'ArrowUp' && dir.y !== 1) nextDir = {x:0,y:-1};
+      else if (k === 'ArrowDown' && dir.y !== -1) nextDir = {x:0,y:1};
+      else if (k === 'ArrowLeft' && dir.x !== 1) nextDir = {x:-1,y:0};
+      else if (k === 'ArrowRight' && dir.x !== -1) nextDir = {x:1,y:0};
+    });
+
+    // Input: swipe
+    let touchStart = null;
+    canvas.addEventListener('touchstart', (e)=>{
+      const t = e.touches[0];
+      touchStart = {x:t.clientX, y:t.clientY};
+    }, {passive:true});
+    canvas.addEventListener('touchmove', (e)=>{
+      if (!touchStart) return;
+      const t = e.touches[0];
+      const dx = t.clientX - touchStart.x;
+      const dy = t.clientY - touchStart.y;
+      const ax = Math.abs(dx), ay = Math.abs(dy);
+      const threshold = 18; // smaller threshold for responsive one-finger control
+      if (ax < threshold && ay < threshold) return;
+      if (ax > ay) {
+        if (dx < 0 && dir.x !== 1) nextDir = {x:-1,y:0};
+        else if (dx > 0 && dir.x !== -1) nextDir = {x:1,y:0};
+      } else {
+        if (dy < 0 && dir.y !== 1) nextDir = {x:0,y:-1};
+        else if (dy > 0 && dir.y !== -1) nextDir = {x:0,y:1};
+      }
+      // reset start to support continuous swiping without lifting the finger
+      touchStart = {x:t.clientX, y:t.clientY};
+    }, {passive:true});
+    canvas.addEventListener('touchend', ()=>{ touchStart = null; }, {passive:true});
+
+    // Helpers to draw
+    function drawCell(x,y, fill) {
+      const px = OFFSET_X + x * CELL;
+      const py = OFFSET_Y + y * CELL;
+      ctx.fillStyle = fill;
+      ctx.fillRect(px, py, CELL, CELL);
+    }
+    function drawCircleCell(x,y,rRatio, fill, shadow){
+      const cx = OFFSET_X + x * CELL + CELL/2;
+      const cy = OFFSET_Y + y * CELL + CELL/2;
+      const r = (CELL/2) * rRatio;
+      if (shadow){ ctx.shadowBlur = 12; ctx.shadowColor = shadow; }
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI*2); ctx.fillStyle = fill; ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+
+    function drawBackground() {
+      // very light garden background
+      const g = ctx.createLinearGradient(0,0,0,LAYOUT_H);
+      g.addColorStop(0,'#eaffea');
+      g.addColorStop(1,'#d8ffd8');
+      ctx.fillStyle = g;
+      ctx.fillRect(0,0,LAYOUT_W,LAYOUT_H);
+
+      // faint rolling hill at the bottom
+      ctx.fillStyle = 'rgba(120,200,120,0.18)';
+      ctx.beginPath();
+      ctx.moveTo(0, LAYOUT_H);
+      const h = LAYOUT_H;
+      ctx.bezierCurveTo(canvas.width*0.25, h*0.88, canvas.width*0.5, h*0.94, canvas.width, h*0.86);
+      ctx.lineTo(canvas.width, LAYOUT_H);
+      ctx.closePath();
+      ctx.fill();
+
+      // subtle garden dots across the grid
+      for (let gy = 1; gy < ROWS; gy += 3) {
+        for (let gx = 1; gx < COLS; gx += 3) {
+          const cx = OFFSET_X + gx * CELL + CELL/2;
+          const cy = OFFSET_Y + gy * CELL + CELL/2;
+          ctx.beginPath();
+          ctx.arc(cx, cy, Math.max(1, CELL*0.08), 0, Math.PI*2);
+          ctx.fillStyle = 'rgba(60,140,60,0.08)';
+          ctx.fill();
+        }
+      }
+    }
+
+    function drawGridLines() {
+      // subtle grid lines overlay (above background and flowers)
+      ctx.strokeStyle = 'rgba(30,60,60,0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x=0; x<=COLS; x++) {
+        const px = OFFSET_X + x*CELL + .5; ctx.moveTo(px, OFFSET_Y); ctx.lineTo(px, OFFSET_Y + ROWS*CELL);
+      }
+      for (let y=0; y<=ROWS; y++) {
+        const py = OFFSET_Y + y*CELL + .5; ctx.moveTo(OFFSET_X, py); ctx.lineTo(OFFSET_X + COLS*CELL, py);
+      }
+      ctx.stroke();
+      // playfield border for visibility
+      ctx.strokeStyle = 'rgba(20,40,40,0.35)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(OFFSET_X + 1, OFFSET_Y + 1, COLS*CELL - 2, ROWS*CELL - 2);
+    }
+
+    function drawFlower() {
+      if (!flower) return;
+      const cx = OFFSET_X + flower.x * CELL + CELL/2;
+      const cy = OFFSET_Y + flower.y * CELL + CELL/2;
+      const emoji = flower.emoji;
+      ctx.font = Math.floor(CELL * 0.98) + 'px system-ui, Apple Color Emoji, Segoe UI Emoji, Noto Color Emoji';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      // subtle white outline to keep visible over background/grid
+      ctx.lineWidth = Math.max(1, CELL * 0.08);
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.strokeText(emoji, cx, cy);
+      ctx.fillText(emoji, cx, cy);
+    }
+
+    function drawBee() {
+      const x = bee.x, y = bee.y;
+      // pollen tail as emoji beads
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = Math.floor(CELL * 0.68) + 'px system-ui, Apple Color Emoji, Segoe UI Emoji, Noto Color Emoji';
+      for (let i=0;i<tail.length;i++) {
+        const seg = tail[i];
+        const cx = OFFSET_X + seg.x * CELL + CELL/2;
+        const cy = OFFSET_Y + seg.y * CELL + CELL/2;
+        // outline + shadow for visibility
+        ctx.lineWidth = Math.max(1, CELL * 0.08);
+        ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+        ctx.shadowColor = 'rgba(0,0,0,0.15)';
+        ctx.shadowBlur = Math.max(2, CELL * 0.15);
+        ctx.strokeText('🟡', cx, cy);
+        ctx.shadowBlur = 0;
+        ctx.fillText('🟡', cx, cy);
+      }
+      // bee image or emoji (flipped vertically)
+      const cx = OFFSET_X + x * CELL + CELL/2;
+      const cy = OFFSET_Y + y * CELL + CELL/2;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(1, -1);
+      if (beeImgReady) {
+        const size = CELL * 1.05; // slightly larger for visibility
+        // subtle shadow ring for contrast
+        ctx.save();
+        ctx.scale(1, -1); // counter-scale to draw shadow without flipping image positioning
+        ctx.beginPath(); ctx.arc(0, 0, size*0.52, 0, Math.PI*2);
+        ctx.fillStyle = 'rgba(0,0,0,0.08)'; ctx.fill();
+        ctx.restore();
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(beeImg, -size/2, -size/2, size, size);
+      } else {
+        ctx.font = Math.floor(CELL * 0.9) + 'px system-ui, Apple Color Emoji, Segoe UI Emoji, Noto Color Emoji';
+        ctx.fillText('🐝', 0, 0);
+      }
+      ctx.restore();
+    }
+
+    function step() {
+      if (!alive) return;
+      dir = nextDir; // commit next turn at step
+      // move bee and wrap around edges
+      let newHead = { x: bee.x + dir.x, y: bee.y + dir.y };
+      if (newHead.x < 0) newHead.x = COLS - 1; else if (newHead.x >= COLS) newHead.x = 0;
+      if (newHead.y < 0) newHead.y = ROWS - 1; else if (newHead.y >= ROWS) newHead.y = 0;
+      // advance tail
+      if (tail.length) {
+        tail.pop();
+        tail.unshift({ x: bee.x, y: bee.y });
+      }
+      // eat flower -> grow
+      if (cellEq(newHead, flower)) {
+        tail.unshift({ x: bee.x, y: bee.y });
+        score++;
+        scoreEl.textContent = score.toString();
+        if (stepMs > 70 && score % 4 === 0) { stepMs -= 8; speedEl.textContent += '🐝'; }
+        spawnFlower();
+      }
+      bee = newHead;
+      // win condition: field filled with pollen (tail + head covers all cells)
+      if (tail.length + 1 >= COLS * ROWS) {
+        alive = false;
+        finalEl.textContent = 'Garden complete! You filled the field with pollen!';
+        overEl.style.display = 'flex';
+      }
+    }
+
+    function render() {
+      ctx.clearRect(0,0,LAYOUT_W,LAYOUT_H);
+      drawBackground();
+      drawGridLines();
+      drawFlower();
+      drawBee();
+    }
+
+    let last = performance.now();
+    function loop(now) {
+      const dt = now - last; last = now; acc += dt;
+      if (!paused) { while (acc >= stepMs) { step(); acc -= stepMs; } }
+      render();
+      if (paused) {
+        ctx.fillStyle = 'rgba(0,0,0,0.25)';
+        ctx.fillRect(0,0,LAYOUT_W,LAYOUT_H);
+        ctx.fillStyle = '#1e2a3a';
+        ctx.font = '800 20px system-ui';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('Paused', LAYOUT_W/2, 28);
+      }
+      requestAnimationFrame(loop);
+    }
+
+    function togglePause() {
+      paused = !paused;
+      pauseEl.textContent = paused ? '▶️ Resume' : '⏸️ Pause';
+    }
+    pauseEl.addEventListener('click', togglePause);
+    pauseEl.addEventListener('touchend', (e)=>{ e.preventDefault(); togglePause(); }, {passive:false});
+
+    againEl.addEventListener('click', reset);
+    againEl.addEventListener('touchend', (e)=>{ e.preventDefault(); reset(); }, {passive:false});
+
+    reset();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
